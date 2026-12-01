@@ -867,7 +867,11 @@ export async function checkBattery(battery_dids: Object, batt_registers: Object,
         const { response } = actualRes;
 
         if (value[2] == 'UINT16') {
-          if (response.body.valuesAsBuffer.readUInt16BE() != 255) {
+          const deviceAddress = response.body.valuesAsBuffer.readUInt16BE();
+          if (deviceAddress === 255) {
+            // Preserve an explicit empty-slot response. A failed probe leaves this entry missing.
+            result[`${key}-c_deviceaddress`] = { value: String(deviceAddress), scale: 'xxx', label: 'Modbus ID' };
+          } else {
             // console.log(key + ": " + response.body.valuesAsBuffer.readUInt16BE());
             const offset = 0x0;
             for (const [key2, value2] of Object.entries(batt_registers)) {

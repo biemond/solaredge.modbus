@@ -1,4 +1,4 @@
-import { publishBatteries } from '../lib/battery-data';
+import { publishBatteries, readNumber } from '../lib/battery-data';
 import Homey, { Device } from 'homey';
 import calculateSolarPanelPower from './solar-power';
 
@@ -12,7 +12,20 @@ function sleep() {
   return new Promise((resolve) => setTimeout(resolve, 1000));
 }
 
+const SECOND_BATTERY_CAPABILITIES = [
+  'measure_power.batt_charge2',
+  'measure_power.batt_discharge2',
+  'measure_temperature.battery2',
+  'battery2',
+  'batterysoh2',
+  'battstatus2',
+  'batterycap2',
+  'batterymaxcap2',
+];
+
 export class Solaredge extends Homey.Device {
+  private secondBatteryUpdate = Promise.resolve();
+
   registers: Object = {
     c_manufacturer: [0x9c44, 16, 'STRING', 'Manufacturer'],
     c_model: [0x9c54, 16, 'STRING', 'Model'],
@@ -245,6 +258,41 @@ export class Solaredge extends Homey.Device {
       return true;
     }
     return false;
+  }
+
+  private async updateSecondBattery(result: Record<string, Measurement>, charge: number | undefined) {
+    if (result['batt2-c_deviceaddress']?.value === '255') {
+      for (const capability of SECOND_BATTERY_CAPABILITIES) {
+        if (this.hasCapability(capability)) await this.removeCapability(capability);
+      }
+      return;
+    }
+
+    const reading = (key: string) => {
+      const value = readNumber(result, `batt2-${key}`);
+      return value !== undefined && Math.abs(value) < 3.4e38 ? value : undefined;
+    };
+    const power = reading('instantaneous_power');
+    const temperature = reading('average_temperature');
+    const status = result['batt2-status']?.value;
+    const available = reading('available_energy');
+    const maximum = reading('maximum_energy');
+    const updates: [string, number | string | undefined][] = [
+      ['measure_power.batt_charge2', power === undefined ? undefined : Math.max(0, power)],
+      ['measure_power.batt_discharge2', power === undefined ? undefined : Math.max(0, -power)],
+      ['measure_temperature.battery2', temperature === undefined ? undefined : Math.round(temperature)],
+      ['battery2', charge],
+      ['batterysoh2', reading('soh')],
+      ['battstatus2', /^(?:[0-7]|10)$/.test(String(status)) ? status : undefined],
+      ['batterycap2', available === undefined ? undefined : available / 1000],
+      ['batterymaxcap2', maximum === undefined ? undefined : maximum / 1000],
+    ];
+
+    for (const [capability, value] of updates) {
+      if (value === undefined) continue;
+      if (!this.hasCapability(capability)) await this.addCapability(capability);
+      await this.setCapabilityValue(capability, value);
+    }
   }
 
   async processResult(result: Record<string, Measurement>, maxpeakpower: number) {
@@ -647,6 +695,10 @@ export class Solaredge extends Homey.Device {
       }
 
       // battery
+      const secondCharge = readNumber(result, 'batt2-soe');
+      const battery2Charge = secondCharge !== undefined && secondCharge >= 0 && secondCharge <= 100
+        ? Number(secondCharge.toFixed(2)) : undefined;
+
       if (this.validResultRecord(result['batt1-instantaneous_power'])) {
         if (this.hasCapability('measure_power.batt_charge') === false) {
           await this.addCapability('measure_power.batt_charge');
@@ -673,47 +725,20 @@ export class Solaredge extends Homey.Device {
         }  
         var battery = Number(Number.parseFloat(result['batt1-soe'].value).toFixed(2));
         if (battery > 0) {
-          if (this.validResultRecord(result['batt2-soe'])) {
+          if (battery2Charge !== undefined) {
             console.log('2 batteries');
-            const battery2 = Number(Number.parseFloat(result['batt2-soe'].value).toFixed(2));
-            const bothBattery = (battery + battery2) / 2;
+            const bothBattery = (battery + battery2Charge) / 2;
             if (this.getCapabilityValue('battery') != bothBattery) {
               this.homey.flow.getDeviceTriggerCard('changedBattery').trigger(this, { charge: bothBattery }, {});
             }
             this.setCapabilityValue('battery', battery);
             this.setCapabilityValue('measure_battery', bothBattery);
           } else {
-            console.log('single batteries');
             if (this.getCapabilityValue('battery') != battery) {
               this.homey.flow.getDeviceTriggerCard('changedBattery').trigger(this, { charge: battery }, {});
             }
             this.setCapabilityValue('battery', battery);
             this.setCapabilityValue('measure_battery', battery);
-
-            if (this.hasCapability('measure_power.batt_charge2') === true) {
-              this.removeCapability('measure_power.batt_charge2');
-            }
-            if (this.hasCapability('measure_power.batt_discharge2') === true) {
-              this.removeCapability('measure_power.batt_discharge2');
-            }
-            if (this.hasCapability('measure_temperature.battery2') === true) {
-              this.removeCapability('measure_temperature.battery2');
-            }
-            if (this.hasCapability('battery2') === true) {
-              this.removeCapability('battery2');
-            }
-            if (this.hasCapability('batterysoh2') === true) {
-              this.removeCapability('batterysoh2');
-            }
-            if (this.hasCapability('battstatus2') === true) {
-              this.removeCapability('battstatus2');
-            }
-            if (this.hasCapability('batterycap2') === true) {
-              this.removeCapability('batterycap2');
-            }
-            if (this.hasCapability('batterymaxcap2') === true) {
-              this.removeCapability('batterymaxcap2');
-            }
           }
         }
       }
@@ -721,41 +746,6 @@ export class Solaredge extends Homey.Device {
       if (this.validResultRecord(result['batt1-soh'])) {
         var health = Number(result['batt1-soh'].value);
         this.setCapabilityValue('batterysoh', health);
-      }
-
-      if (this.validResultRecord(result['batt2-instantaneous_power'])) {
-        if (this.hasCapability('measure_power.batt_charge2') === false) {
-          await this.addCapability('measure_power.batt_charge2');
-        }  
-        if (this.hasCapability('measure_power.batt_discharge2') === false) {
-          await this.addCapability('measure_power.batt_discharge2');
-        }  
-        var battpower = Number(result['batt2-instantaneous_power'].value);
-        if (battpower > 0 || battpower == 0) {
-          this.setCapabilityValue('measure_power.batt_charge2', battpower);
-          this.setCapabilityValue('measure_power.batt_discharge2', 0);
-        } else {
-          this.setCapabilityValue('measure_power.batt_charge2', 0);
-          this.setCapabilityValue('measure_power.batt_discharge2', -1 * battpower);
-        }
-      }
-
-      if (this.validResultRecord(result['batt2-soe'])) {
-        if (this.hasCapability('battery2') === false) {
-          await this.addCapability('battery2');
-        }  
-        var battery = Number(Number.parseFloat(result['batt2-soe'].value).toFixed(2));
-        if (battery > 0) {
-          this.setCapabilityValue('battery2', battery);
-        }
-      }
-
-      if (this.validResultRecord(result['batt2-soh'])) {
-        if (this.hasCapability('batterysoh2') === false) {
-          await this.addCapability('batterysoh2');
-        }  
-        var health = Number(result['batt2-soh'].value);
-        this.setCapabilityValue('batterysoh2', health);
       }
 
       if (this.validResultRecord(result['batt1-soh'])) {
@@ -871,36 +861,11 @@ export class Solaredge extends Homey.Device {
         this.setCapabilityValue('batterycap', availenergy / 1000);
       }
 
-      if (this.validResultRecord(result['batt2-average_temperature'])) {
-        if (this.hasCapability('measure_temperature.battery2') === false) {
-          await this.addCapability('measure_temperature.battery2');
-        }  
-        var batt_temperature = Number(result['batt2-average_temperature'].value);
-        this.setCapabilityValue('measure_temperature.battery2', Math.round(batt_temperature));
-      }
-
-      if (this.validResultRecord(result['batt2-status'])) {
-        if (parseInt(result['batt2-status'].value) < 11) {
-          if (this.hasCapability('battstatus2') === false) {
-            await this.addCapability('battstatus2');
-          }  
-          this.setCapabilityValue('battstatus2', result['batt2-status'].value);
-        }
-      }
-      if (this.validResultRecord(result['batt2-maximum_energy'])) {
-        var maxenergy = Number(result['batt2-maximum_energy'].value);
-        if (this.hasCapability('batterymaxcap2') === false) {
-          await this.addCapability('batterymaxcap2');
-        }  
-        this.setCapabilityValue('batterymaxcap2', maxenergy / 1000);
-      }
-      if (this.validResultRecord(result['batt2-available_energy'])) {
-        var availenergy = Number(result['batt2-available_energy'].value);
-        if (this.hasCapability('batterycap2') === false) {
-          await this.addCapability('batterycap2');
-        }  
-        this.setCapabilityValue('batterycap2', availenergy / 1000);
-      }
+      // A slow poll may overlap the next one. Finish each slot 2 capability update
+      // before another result can add, write or remove those capabilities.
+      const update = this.secondBatteryUpdate.then(() => this.updateSecondBattery(result, battery2Charge));
+      this.secondBatteryUpdate = update.catch(() => {});
+      await update;
     }
   }
 }
