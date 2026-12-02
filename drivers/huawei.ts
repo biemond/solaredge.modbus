@@ -1,4 +1,5 @@
 import Homey, { Device } from 'homey';
+import readScaledNumber from '../lib/modbus-values';
 
 export interface Measurement {
   value: string;
@@ -7,6 +8,20 @@ export interface Measurement {
 }
 
 export class Huawei extends Homey.Device {
+  private async updateBatteryCharge(reading: Measurement | undefined, secondBattery = false) {
+    const levelCapability = secondBattery ? 'battery2' : 'measure_battery';
+    if (!this.hasCapability(levelCapability)) return;
+
+    const charge = readScaledNumber(reading);
+    if (charge === undefined || charge < 0 || charge > 100) return;
+
+    if (!secondBattery) {
+      if (!this.hasCapability('battery')) await this.addCapability('battery');
+      await this.setCapabilityValue('battery', charge);
+    }
+    await this.setCapabilityValue(levelCapability, charge);
+  }
+
   private isSupportedEnumValue(capabilityId: string, value: unknown): boolean {
     const definition = this.homey.manifest.capabilities?.[capabilityId];
     return definition?.type === 'enum' && Array.isArray(definition.values)
@@ -258,7 +273,7 @@ export class Huawei extends Homey.Device {
     phase_c_power: [31667, 2, 'INT32', 'Phase C power', -3],
   };
 
-  processEmmaResult(result: Record<string, Measurement>) {
+  async processEmmaResult(result: Record<string, Measurement>) {
     if (result) {
       // result
       for (const k in result) {
@@ -357,13 +372,7 @@ export class Huawei extends Homey.Device {
         this.setCapabilityValue('measure_power.batt_charge', battery_charge_discharge_power);
       }
 
-      if (result['soc'] && result['soc'].value != 'xxx' && this.hasCapability('measure_battery')) {
-        this.addCapability('measure_battery');
-        this.addCapability('battery');
-        const soc = Number(result['soc'].value) * Math.pow(10, Number(result['soc'].scale));
-        this.setCapabilityValue('measure_battery', soc);
-        this.setCapabilityValue('battery', soc);
-      }
+      if (result['soc']) await this.updateBatteryCharge(result['soc']);
 
       if (result['pv_yield_today'] && result['pv_yield_today'].value != 'xxx') {
         this.addCapability('meter_power.daily');
@@ -447,7 +456,7 @@ export class Huawei extends Homey.Device {
     }
   }
 
-  processResult(result: Record<string, Measurement>, power: boolean = false) {
+  async processResult(result: Record<string, Measurement>, power: boolean = false) {
     if (result) {
       // result
       for (const k in result) {
@@ -661,14 +670,7 @@ export class Huawei extends Homey.Device {
         console.log(`inverter status ${status}`);
       }
 
-      // "STORAGE_STATE_OF_CAPACITY": [37760, 1, 'UINT16', "RUNNING STATUS", -1],
-      if (result['STORAGE_STATE_OF_CAPACITY'] && result['STORAGE_STATE_OF_CAPACITY'].value != 'xxx' && this.hasCapability('measure_battery')) {
-        this.addCapability('battery');
-        this.addCapability('measure_battery');
-        const soc = Number(result['STORAGE_STATE_OF_CAPACITY'].value) * Math.pow(10, Number(result['STORAGE_STATE_OF_CAPACITY'].scale));
-        this.setCapabilityValue('battery', soc);
-        this.setCapabilityValue('measure_battery', soc);
-      }
+      if (result['STORAGE_STATE_OF_CAPACITY']) await this.updateBatteryCharge(result['STORAGE_STATE_OF_CAPACITY']);
 
       // "STORAGE_CHARGE_DISCHARGE_POWER": [37765, 2, 'INT32', "CHARGE_DISCHARGE POWER", 0],
       if (
@@ -841,7 +843,7 @@ export class Huawei extends Homey.Device {
     }
   }
 
-  processResult2(result: Record<string, Measurement>) {
+  async processResult2(result: Record<string, Measurement>) {
     if (result) {
       // result
       for (const k in result) {
@@ -1049,14 +1051,7 @@ export class Huawei extends Homey.Device {
         console.log(`inverter status ${status}`);
       }
 
-      // "STORAGE_STATE_OF_CAPACITY": [37760, 1, 'UINT16', "RUNNING STATUS", -1],
-      if (result['STORAGE_STATE_OF_CAPACITY'] && result['STORAGE_STATE_OF_CAPACITY'].value != 'xxx' && this.hasCapability('battery2')) {
-        this.addCapability('battery2');
-        // this.addCapability('measure_battery2');
-        const soc = Number(result['STORAGE_STATE_OF_CAPACITY'].value) * Math.pow(10, Number(result['STORAGE_STATE_OF_CAPACITY'].scale));
-        this.setCapabilityValue('battery2', soc);
-        // this.setCapabilityValue('measure_battery2', soc);
-      }
+      if (result['STORAGE_STATE_OF_CAPACITY']) await this.updateBatteryCharge(result['STORAGE_STATE_OF_CAPACITY'], true);
 
       // "STORAGE_CHARGE_DISCHARGE_POWER": [37765, 2, 'INT32', "CHARGE_DISCHARGE POWER", 0],
       if (

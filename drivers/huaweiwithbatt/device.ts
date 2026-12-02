@@ -143,7 +143,7 @@ class MyHuaweiDeviceBattery extends Huawei {
     socket.connect(modbusOptions);
 
     const errorContext = `Huawei driver=${this.driver.id} device=${this.getData().id} name=${this.getName()} poll unit=${unitID}`;
-    socket.on('connect', withErrorContext(errorContext, async () => {
+    const readAndPublish = withErrorContext(errorContext, async () => {
       console.log('Connected ...');
       console.log(modbusOptions);
       const startTime = new Date();
@@ -162,6 +162,10 @@ class MyHuaweiDeviceBattery extends Huawei {
       const timeDiff = endTime.getTime() - startTime.getTime();
       const seconds = Math.floor(timeDiff / 1000);
       console.log(`total time: ${seconds} seconds`);
+    });
+    socket.on('connect', () => readAndPublish().catch((error) => {
+      socket.destroy();
+      this.error(error);
     }));
 
     socket.on('close', () => {

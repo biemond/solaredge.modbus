@@ -11,6 +11,7 @@ class FakeSocket {
   connect() { return this; }
   setKeepAlive() { return this; }
   end() {}
+  destroy() { this.destroyed = true; }
 }
 const originalLoad = Module._load;
 Module._load = function (name, parent, ...args) {
@@ -95,8 +96,13 @@ async function main() {
     failure = undefined;
     readFailure = { err: 'Timeout', message: 'Req timed out' };
     const device = deviceFor(id);
+    const errors = [];
+    device.error = (error) => errors.push(error);
     await device.pollInvertor();
-    await expectContext(() => lastSocket.handlers.connect(), id, 'poll');
+    await lastSocket.handlers.connect();
+    assert.ok(lastSocket.destroyed);
+    assert.equal(errors.length, 1);
+    await expectContext(() => Promise.reject(errors[0]), id, 'poll');
   }
   readFailure = undefined;
   console.log('Huawei errors: all four poll paths, circular objects and original stacks passed');
