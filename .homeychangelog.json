@@ -157,5 +157,8 @@
   },
   "3.0.313": {
     "en": "Growatt SPH: EPS readout, register 1080 scale and inverter-clock time"
+  },
+  "3.0.314": {
+    "en": "sigenergy fixes"
   }
 }

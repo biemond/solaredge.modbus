@@ -19,13 +19,6 @@ class MySigenergyDevice extends Sigenergy {
     this.log(`device name id ${name}`);
     this.log(`device name ${this.getName()}`);
 
-    this.pollInvertor();
-
-    this.timer = this.homey.setInterval(() => {
-      // poll device state from inverter
-      this.pollInvertor();
-    }, RETRY_INTERVAL);
-
     if (this.hasCapability('grid_status') === false) {
       await this.addCapability('grid_status');
     }
@@ -70,6 +63,14 @@ class MySigenergyDevice extends Sigenergy {
     sigen_remote_ems_control_mode_code.registerRunListener(async (args, state) => {
       await this.updateControl('sigen_remote_ems_control_mode_code', Number(args.mode), args.device);
     });
+
+    // Existing devices need their energy capabilities before the first poll.
+    this.pollInvertor();
+
+    this.timer = this.homey.setInterval(() => {
+      // poll device state from inverter
+      this.pollInvertor();
+    }, RETRY_INTERVAL);
   }
 
   /**

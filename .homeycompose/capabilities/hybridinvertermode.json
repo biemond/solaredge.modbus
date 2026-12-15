@@ -55,6 +55,12 @@
       "title": {
         "en": "EMS_OffGridMode"
       }
+    },
+    {
+      "id": "40",
+      "title": {
+        "en": "Time of Use (ToU)"
+      }
     }
   ]
 }

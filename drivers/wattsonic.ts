@@ -114,7 +114,7 @@ export class Wattsonic extends Homey.Device {
     HybridInverterWorkingMode: [50000, 1, 'UINT16', 'Hybrid Inverter Working Mode Setting', 0],
   };
 
-  processResult(result: Record<string, Measurement>) {
+  async processResult(result: Record<string, Measurement>) {
     if (result) {
       // result
       for (const k in result) {
@@ -339,15 +339,17 @@ export class Wattsonic extends Homey.Device {
         this.setCapabilityValue('meter_power.today_load', today_load);
       }
 
-      if (result['HybridInverterWorkingMode'] && result['HybridInverterWorkingMode'].value != 'xxx' && this.hasCapability('hybridinvertermode')) {
-        this.addCapability('hybridinvertermode');
-        const HybridInverterWorking = Number(result['HybridInverterWorkingMode'].value);
-        let lowVal = HybridInverterWorking & 0xff;
-        const highval = (HybridInverterWorking >> 8) & 0xff;
-        if (highval == 2) {
-          lowVal = 0;
+      const workingMode = Number(result['HybridInverterWorkingMode']?.value);
+      if (Number.isInteger(workingMode) && workingMode >= 0 && workingMode <= 0xffff && this.hasCapability('hybridinvertermode')) {
+        const mainMode = workingMode >> 8;
+        const subMode = workingMode & 0xff;
+        if (workingMode !== 0x0400 && mainMode !== 2 && (![1, 3].includes(mainMode) || subMode > 9)) return;
+        // The off-grid mode ignores the low byte and uses the existing Homey ID "2".
+        const mode = mainMode === 2 ? '2' : `${mainMode}${subMode}`;
+        const definition = this.homey.manifest.capabilities?.hybridinvertermode;
+        if (definition?.values?.some((option: { id: string }) => option.id === mode)) {
+          await this.setCapabilityValue('hybridinvertermode', mode);
         }
-        this.setCapabilityValue('hybridinvertermode', highval.toString() + lowVal.toString());
       }
     }
   }
