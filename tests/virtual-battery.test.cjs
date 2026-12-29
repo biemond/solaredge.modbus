@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const Module = require('node:module');
 const {
-  BatteryService, batteryService, sourceKey, solarEdgeBatteries, growattBatteries, publishBatteries,
+  BatteryService, batteryService, sourceKey, solarEdgeBatteries, growattBatteries, sungrowBatteries, publishBatteries,
 } = require('../lib/battery-data');
 const solarStatusDefinition = require(require('node:path').resolve('.homeycompose/capabilities/battstatus.json'));
 const measurement = (value, scale = 0) => ({ value: String(value), scale: String(scale) });
@@ -16,6 +16,13 @@ const growatt = {
   total_battery_intput_energy: measurement(123456, -1),
   total_battery_output_energy: measurement(23456, -1),
   today_battery_input_energy: measurement(9999, -1),
+};
+const sungrow = {
+  battery_power: measurement(1200), Runningstate: measurement(2),
+  battsoc: measurement(520, -1), bmshealth: measurement(975, -1),
+  batttemperature: measurement(235, -1),
+  total_battery_input_energy: measurement(1234, -1),
+  total_battery_output_energy: measurement(4321, -1),
 };
 
 async function main() {
@@ -88,6 +95,30 @@ async function main() {
   assert.equal(growattBatteries({ ...growatt, battCharge: measurement(0), battDischarge: measurement(10000, -1) })[0].values.measure_power, -1000);
   assert.equal(growattBatteries({ ...growatt, battDischarge: measurement('xxx') }).length, 0);
 
+  const [sungrowBank] = sungrowBatteries(sungrow);
+  assert.equal(sungrowBank.values.measure_power, 1200);
+  assert.equal(sungrowBank.values.measure_battery, 52);
+  assert.equal(sungrowBank.values.batterysoh, 97.5);
+  assert.equal(sungrowBank.values.measure_temperature, 23.5);
+  assert.equal(sungrowBank.values['meter_power.charged'], 123.4);
+  assert.ok(Math.abs(sungrowBank.values['meter_power.discharged'] - 432.1) < 1e-9);
+  for (const rawPower of [1200, -1200]) {
+    const [discharging] = sungrowBatteries({ ...sungrow, battery_power: measurement(rawPower), Runningstate: measurement(5) });
+    assert.equal(discharging.values.measure_power, -1200);
+  }
+  for (const state of [0, 6, 65535, 'xxx']) {
+    assert.equal(sungrowBatteries({ ...sungrow, Runningstate: measurement(state) }).length, 0, 'skip ambiguous positive power');
+  }
+  const [idle] = sungrowBatteries({ ...sungrow, battery_power: measurement(0), battsoc: measurement(0), Runningstate: measurement(0) });
+  assert.equal(idle.values.measure_power, 0);
+  assert.equal(idle.values.measure_battery, 0);
+  assert.equal(sungrowBatteries({ ...sungrow, battery_power: measurement(32767) }).length, 0);
+  const [partial] = sungrowBatteries({ ...sungrow, total_battery_input_energy: measurement(-1, -1),
+    total_battery_output_energy: measurement(0xffffffff, -1), batttemperature: measurement(32767, -1) });
+  assert.equal(partial.values['meter_power.charged'], undefined);
+  assert.equal(partial.values['meter_power.discharged'], undefined);
+  assert.equal(partial.values.measure_temperature, undefined);
+
   const bus = new BatteryService();
   bus.publish('one', sources[0]);
   let received;
@@ -108,6 +139,7 @@ async function main() {
   };
   const VirtualDevice = require('../drivers/virtualbattery/device');
   const VirtualDriver = require('../drivers/virtualbattery/driver');
+  const { Sungrow } = require('../drivers/sungrow');
   Module._load = originalLoad;
   const masters = [];
   const intervals = new Set();
@@ -143,6 +175,19 @@ async function main() {
     assert.equal(batteryService(homey).snapshots.get(sourceKey(driverId, driverId, 'bank:1')).values.measure_power, 2000);
   }
   assert.equal((await driver.onPairListDevices()).length, 5, 'all Growatt profiles can be paired');
+
+  const sungrowMaster = Object.assign(new Sungrow(), master('hybrid', 'sungrowhybirdwithbatt'), {
+    hasCapability: () => false,
+    getCapabilityValue: () => 1200,
+    addCapability: async () => {},
+    setCapabilityValue: async () => {},
+  });
+  masters.push(sungrowMaster, master('string-inverter', 'sungrow'));
+  sungrowMaster.processResult(sungrow);
+  publishBatteries(masters.at(-1), sungrow, 'sungrow');
+  const sungrowChoices = (await driver.onPairListDevices()).filter(({ data }) => data.masterDriverId.startsWith('sungrow'));
+  assert.equal(sungrowChoices.length, 1, 'only the hybrid inverter publishes a battery bank');
+  assert.equal(sungrowChoices[0].data.id, sourceKey('sungrowhybirdwithbatt', 'hybrid', 'bank:1'));
 
   const device = new VirtualDevice();
   device.homey = homey;

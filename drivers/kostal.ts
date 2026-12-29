@@ -39,6 +39,8 @@ export class Kostal extends Homey.Device {
     batterycycles: [194, 2, 'FLOAT32', 'Number of battery cycles', 0],
     // 0xC8 200 Actual battery charge (-) / discharge (+) current A Float 2 RO 0x03
     batterychargedischarge: [200, 2, 'FLOAT32', 'Actual battery charge (-) / discharge', 0],
+    // 0xD0 208 Battery ready flag - Float 2 RO 0x03
+    batteryready: [208, 2, 'FLOAT32', 'Battery ready flag', 0],
     // 0xD2 210 Act. state of charge % Float 2 RO 0x03
     batterysoc: [210, 2, 'FLOAT32', 'battery state of charge', 0],
     // 0xD6 214 Battery temperature °C Float 2 RO 0x03
@@ -88,7 +90,7 @@ export class Kostal extends Homey.Device {
     Actualbatterychargedischargepower: [582, 1, 'INT16', 'Actual battery charge/discharge power', 0],
   };
 
-  processResult(result: Record<string, Measurement>) {
+  async processResult(result: Record<string, Measurement>) {
     if (result) {
       // result
       for (const k in result) {
@@ -239,6 +241,13 @@ export class Kostal extends Homey.Device {
         this.addCapability('measure_power.meter_phase3');
         var power = Number(result['Powerphase3'].value) * Math.pow(10, Number(result['Powerphase3'].scale));
         this.setCapabilityValue('measure_power.meter_phase3', power);
+      }
+
+      const rawBatteryReady = String(result.batteryready?.value ?? '').trim();
+      const batteryReady = Number(rawBatteryReady);
+      if (rawBatteryReady && Number.isFinite(batteryReady)) {
+        if (!this.hasCapability('batteryready')) await this.addCapability('batteryready');
+        await this.setCapabilityValue('batteryready', batteryReady);
       }
     }
   }

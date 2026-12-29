@@ -78,13 +78,14 @@ following this blog Wattsonic Hybrid Inverter Gen3 Modbus RTU Protocol https://s
 
 For support please use the official support topic on the forum [here](https://community.athom.com/t/app-SolarEdge/45487).
 
-## Virtual batteries (SolarEdge and Growatt)
+## Virtual batteries (SolarEdge, Growatt and Sungrow)
 
 Add **Virtual Battery** after pairing a supported inverter and letting it finish a
 successful battery poll. Pairing lists the inverter name and each battery source.
-SolarEdge exposes battery slots 1 and 2 separately; the Growatt battery, TL and
-TLS drivers currently expose one battery bank per inverter. Two inverters with
-one battery each therefore produce two independent pairing choices. An already
+SolarEdge exposes battery slots 1 and 2 separately. The Growatt battery, TL and
+TLS drivers and the Sungrow Hybrid with Battery driver expose one battery bank
+per inverter. Two inverters with one battery each therefore produce two
+independent pairing choices. An already
 paired source is omitted from the list. If the list is empty, wait for the next
 master poll and reopen pairing.
 
@@ -95,8 +96,10 @@ health, temperature, voltage, current, capacity, status-code and cycle readings.
 Missing optional measurements are cleared; zero power and 0% SoC are valid.
 SolarEdge reuses the existing `battstatus` enum (for example Idle and Sleep).
 Growatt status codes remain vendor-specific numeric diagnostic values.
+Sungrow uses its power-flow flags to determine charge or discharge direction
+when needed, including on firmware that reports positive power in both directions.
 
-SolarEdge and Growatt lifetime battery input/output counters feed total charged
+SolarEdge, Growatt and Sungrow lifetime battery input/output counters feed total charged
 and discharged energy in Homey Energy. SolarEdge reads all four UINT64 registers
 (low word first, big-endian bytes per register), maps battery import to charged
 and export to discharged, and converts Wh to kWh. Invalid/all-ones counters and
@@ -124,7 +127,7 @@ recovers automatically on fresh data. A 15-second timer checks availability only
 ### Extending battery support
 
 `lib/battery-data.ts` contains the shared in-memory snapshot service and pure
-SolarEdge/Growatt adapters. Adapters normalize existing decoded poll results into
+SolarEdge, Growatt and Sungrow adapters. Adapters normalize existing decoded poll results into
 per-source capability values; source IDs identify either a physical slot or a
 battery bank. Add another master driver to `SUPPORTED_DRIVERS`, implement its
 adapter and call `publishBatteries` from its result-processing path. Do not add

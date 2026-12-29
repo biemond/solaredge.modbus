@@ -1,4 +1,6 @@
 import Homey, { Device } from 'homey';
+// eslint-disable-next-line node/no-missing-import
+import { publishBatteries } from '../lib/battery-data';
 
 export interface Measurement {
   value: string;
@@ -86,6 +88,7 @@ export class Sungrow extends Homey.Device {
 
   processResult(result: Record<string, Measurement>) {
     if (result) {
+      if (this.driver?.id === 'sungrowhybirdwithbatt') publishBatteries(this, result, 'sungrow');
       // result
       for (const k in result) {
         console.log(k, result[k].value, result[k].scale, result[k].label);
